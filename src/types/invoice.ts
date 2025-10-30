@@ -54,6 +54,7 @@ export interface FileResult {
   invoice?: InvoiceInfo
   error?: string
   progress: number
+  processingMethod?: 'pdf-text' | 'ocr' // 处理方式：PDF文本提取 或 OCR识别
 }
 
 // 处理进度信息

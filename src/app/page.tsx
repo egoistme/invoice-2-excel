@@ -9,7 +9,7 @@ import { FileUploader } from '@/components/FileUploader'
 import { ProcessProgress } from '@/components/ProcessProgress'
 import { useInvoiceStore } from '@/store/invoice-store'
 import { recognizeImage } from '@/lib/ocr/tesseract'
-import { isPDF, pdfToImages } from '@/lib/ocr/pdf-processor'
+import { isPDF, pdfToImages, extractPdfText } from '@/lib/ocr/pdf-processor'
 import { fileToDataURL } from '@/lib/ocr/image-processor'
 import { parseInvoiceInfo } from '@/lib/parsers/invoice-parser'
 import { exportToExcel } from '@/lib/excel/generator'
@@ -47,31 +47,67 @@ export default function Home() {
         updateFileStatus(fileResult.id, { status: 'processing', progress: 0 })
 
         // 处理文件
-        let images: string[] = []
+        let invoice: InvoiceInfo | null = null
 
         if (isPDF(fileResult.file)) {
-          // PDF文件转图片
-          images = await pdfToImages(fileResult.file)
-        } else {
-          // 图片文件直接转换
-          const imageData = await fileToDataURL(fileResult.file)
-          images = [imageData]
+          // PDF文件：先尝试直接提取文本
+          updateFileStatus(fileResult.id, { status: 'processing', progress: 30 })
+          const pdfText = await extractPdfText(fileResult.file)
+
+          if (pdfText) {
+            // PDF有文本层 → 直接使用正则提取（快速+准确）
+            console.log(`✅ PDF文本提取成功，跳过OCR识别: ${fileResult.fileName}`)
+            updateFileStatus(fileResult.id, { processingMethod: 'pdf-text' })
+            invoice = parseInvoiceInfo(pdfText, 100) // 文本提取置信度100%
+
+            // 打印解析结果
+            console.log('=== 发票解析结果 ===')
+            console.log('发票号码:', invoice.invoiceNumber)
+            console.log('开票日期:', invoice.date)
+            console.log('购买方:', invoice.buyerName)
+            console.log('销售方:', invoice.sellerName)
+            console.log('金额:', invoice.amount)
+            console.log('税额:', invoice.tax)
+            console.log('价税合计:', invoice.totalAmount)
+            console.log('置信度:', invoice.confidence + '%')
+            console.log('===================')
+          }
         }
 
-        // OCR识别第一张图片（可以扩展为识别所有页面）
-        const ocrResult = await recognizeImage(images[0])
+        // 如果需要OCR识别（图片文件 或 PDF无文本层）
+        if (!invoice) {
+          let images: string[] = []
 
-        // 解析发票信息
-        const invoice = parseInvoiceInfo(ocrResult.text, ocrResult.confidence)
+          if (isPDF(fileResult.file)) {
+            // PDF扫描件 → 转图片
+            updateFileStatus(fileResult.id, { status: 'processing', progress: 40, processingMethod: 'ocr' })
+            images = await pdfToImages(fileResult.file)
+          } else {
+            // 图片文件 → 直接转换
+            updateFileStatus(fileResult.id, { status: 'processing', progress: 30, processingMethod: 'ocr' })
+            const imageData = await fileToDataURL(fileResult.file)
+            images = [imageData]
+          }
+
+          // OCR识别第一张图片
+          updateFileStatus(fileResult.id, { status: 'processing', progress: 60 })
+          const ocrResult = await recognizeImage(images[0])
+
+          // 解析发票信息
+          updateFileStatus(fileResult.id, { status: 'processing', progress: 80 })
+          invoice = parseInvoiceInfo(ocrResult.text, ocrResult.confidence)
+        }
 
         // 更新文件状态为成功
-        updateFileStatus(fileResult.id, {
-          status: 'success',
-          invoice,
-          progress: 100,
-        })
+        if (invoice) {
+          updateFileStatus(fileResult.id, {
+            status: 'success',
+            invoice,
+            progress: 100,
+          })
 
-        results.push(invoice)
+          results.push(invoice)
+        }
       } catch (error) {
         console.error(`处理文件 ${fileResult.fileName} 失败:`, error)
 

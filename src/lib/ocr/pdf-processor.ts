@@ -65,6 +65,52 @@ export async function pdfToImages(file: File): Promise<string[]> {
   }
 }
 
+// 提取PDF文本内容（用于结构化PDF，避免OCR）
+export async function extractPdfText(file: File): Promise<string | null> {
+  try {
+    const pdfjsLib = await getPdfjs()
+    const arrayBuffer = await file.arrayBuffer()
+    const loadingTask = pdfjsLib.getDocument({ data: arrayBuffer })
+    const pdf = await loadingTask.promise
+
+    let fullText = ''
+
+    // 遍历所有页面提取文本
+    for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+      const page = await pdf.getPage(pageNum)
+      const textContent = await page.getTextContent()
+
+      // 提取每个文本项并拼接
+      const pageText = textContent.items
+        .map((item: any) => item.str)
+        .join(' ')
+
+      fullText += pageText + '\n'
+    }
+
+    // 清理多余空白字符
+    fullText = fullText.trim()
+
+    // 如果文本量太少（<50字符），可能是扫描件，返回null让OCR处理
+    if (fullText.length < 50) {
+      console.log('PDF文本内容过少，可能是扫描件，将使用OCR识别')
+      return null
+    }
+
+    console.log('=== PDF文本提取成功 ===')
+    console.log(`文本长度: ${fullText.length} 字符`)
+    console.log('=== 提取的文本内容 ===')
+    console.log(fullText)
+    console.log('=== 文本内容结束 ===')
+
+    return fullText
+  } catch (error) {
+    console.error('PDF文本提取失败:', error)
+    // 提取失败时返回null，降级到OCR流程
+    return null
+  }
+}
+
 // 检查文件是否为PDF
 export function isPDF(file: File): boolean {
   return file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')

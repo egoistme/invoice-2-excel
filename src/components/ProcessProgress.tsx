@@ -77,11 +77,17 @@ export function ProcessProgress() {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium truncate">{file.fileName}</p>
                 {file.status === 'processing' && (
-                  <p className="text-xs text-muted-foreground">识别中...</p>
+                  <p className="text-xs text-muted-foreground">
+                    {file.processingMethod === 'pdf-text' && 'PDF文本提取中...'}
+                    {file.processingMethod === 'ocr' && 'OCR识别中...'}
+                    {!file.processingMethod && '处理中...'}
+                  </p>
                 )}
                 {file.status === 'success' && file.invoice && (
                   <p className="text-xs text-green-600">
                     识别成功 - 置信度 {Math.round(file.invoice.confidence)}%
+                    {file.processingMethod === 'pdf-text' && ' (文本提取)'}
+                    {file.processingMethod === 'ocr' && ' (OCR识别)'}
                   </p>
                 )}
                 {file.status === 'error' && (

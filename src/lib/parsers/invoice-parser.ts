@@ -3,227 +3,285 @@ import { formatDate, parseAmount } from '@/lib/utils'
 
 // 从OCR文本中解析发票信息
 export function parseInvoiceInfo(text: string, confidence: number): InvoiceInfo {
-  const lines = text.split('\n').filter((line) => line.trim())
+  // 创建两个版本的文本：
+  // 1. 去掉所有空格的版本（用于关键词匹配）
+  const noSpaceText = text.replace(/\s+/g, '')
+  // 2. 保留单个空格的版本（用于提取结果值）
+  const normalizedText = text.replace(/\s+/g, ' ')
 
-  return {
+  console.log('=== 开始解析发票信息 ===')
+  console.log('原始文本长度:', text.length)
+  console.log('去空格后长度:', noSpaceText.length)
+
+  const result = {
     // 基础信息
-    invoiceCode: extractInvoiceCode(lines),
-    invoiceNumber: extractInvoiceNumber(lines),
-    date: extractDate(lines),
-    amount: extractAmount(lines, '金额'),
-    tax: extractAmount(lines, '税额'),
-    totalAmount: extractAmount(lines, '价税合计'),
+    invoiceCode: extractInvoiceCode(noSpaceText),
+    invoiceNumber: extractInvoiceNumber(noSpaceText),
+    date: extractDate(noSpaceText),
+    amount: extractAmount(noSpaceText, '合计'),
+    tax: extractAmount(noSpaceText, '税额'),
+    totalAmount: extractAmount(noSpaceText, '价税合计'),
 
     // 购买方信息
-    buyerName: extractBuyerSellerInfo(lines, '购买方', '名称'),
-    buyerTaxId: extractBuyerSellerInfo(lines, '购买方', '纳税人识别号'),
-    buyerAddress: extractBuyerSellerInfo(lines, '购买方', '地址'),
-    buyerBank: extractBuyerSellerInfo(lines, '购买方', '开户行'),
+    buyerName: extractBuyerSellerInfo(noSpaceText, '购买方', '名称'),
+    buyerTaxId: extractBuyerSellerInfo(noSpaceText, '购买方', '纳税人识别号'),
+    buyerAddress: extractBuyerSellerInfo(noSpaceText, '购买方', '地址'),
+    buyerBank: extractBuyerSellerInfo(noSpaceText, '购买方', '开户行'),
 
     // 销售方信息
-    sellerName: extractBuyerSellerInfo(lines, '销售方', '名称'),
-    sellerTaxId: extractBuyerSellerInfo(lines, '销售方', '纳税人识别号'),
-    sellerAddress: extractBuyerSellerInfo(lines, '销售方', '地址'),
-    sellerBank: extractBuyerSellerInfo(lines, '销售方', '开户行'),
+    sellerName: extractBuyerSellerInfo(noSpaceText, '销售方', '名称'),
+    sellerTaxId: extractBuyerSellerInfo(noSpaceText, '销售方', '纳税人识别号'),
+    sellerAddress: extractBuyerSellerInfo(noSpaceText, '销售方', '地址'),
+    sellerBank: extractBuyerSellerInfo(noSpaceText, '销售方', '开户行'),
 
     // 商品明细
-    items: extractItems(lines),
+    items: extractItems(normalizedText),
 
     // 其他信息
-    checkCode: extractCheckCode(lines),
-    machineNumber: extractMachineNumber(lines),
-    remarks: extractRemarks(lines),
+    checkCode: extractCheckCode(noSpaceText),
+    machineNumber: extractMachineNumber(noSpaceText),
+    remarks: extractRemarks(normalizedText),
     confidence,
   }
+
+  console.log('=== 字段提取详情 ===')
+  console.log('发票代码:', result.invoiceCode || '❌ 未提取')
+  console.log('发票号码:', result.invoiceNumber || '❌ 未提取')
+  console.log('开票日期:', result.date || '❌ 未提取')
+  console.log('合计金额:', result.amount || '❌ 未提取')
+  console.log('税额:', result.tax || '❌ 未提取')
+  console.log('价税合计:', result.totalAmount || '❌ 未提取')
+  console.log('购买方名称:', result.buyerName || '❌ 未提取')
+  console.log('购买方税号:', result.buyerTaxId || '❌ 未提取')
+  console.log('销售方名称:', result.sellerName || '❌ 未提取')
+  console.log('销售方税号:', result.sellerTaxId || '❌ 未提取')
+  console.log('===================')
+
+  return result
 }
 
 // 提取发票代码
-function extractInvoiceCode(lines: string[]): string {
+function extractInvoiceCode(text: string): string {
   const patterns = [
-    /发票代码[:：\s]*(\d{10,12})/,
-    /代码[:：\s]*(\d{10,12})/,
-    /[Cc]ode[:：\s]*(\d{10,12})/,
+    /发票代码[:：]?(\d{10,12})/,
+    /代码[:：]?(\d{10,12})/,
   ]
 
-  for (const line of lines) {
-    for (const pattern of patterns) {
-      const match = line.match(pattern)
-      if (match) return match[1]
-    }
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match) return match[1]
   }
 
   return ''
 }
 
 // 提取发票号码
-function extractInvoiceNumber(lines: string[]): string {
+function extractInvoiceNumber(text: string): string {
   const patterns = [
-    /发票号码[:：\s]*(\d{8})/,
-    /号码[:：\s]*(\d{8})/,
-    /[Nn]o\.?[:：\s]*(\d{8})/,
+    /发票号码[:：]?(\d{8,20})/,  // 支持8-20位数字
+    /号码[:：]?(\d{8,20})/,
   ]
 
-  for (const line of lines) {
-    for (const pattern of patterns) {
-      const match = line.match(pattern)
-      if (match) return match[1]
-    }
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match) return match[1]
   }
 
   return ''
 }
 
 // 提取日期
-function extractDate(lines: string[]): string {
+function extractDate(text: string): string {
   const patterns = [
-    /开票日期[:：\s]*(\d{4}年\d{1,2}月\d{1,2}日)/,
-    /日期[:：\s]*(\d{4}年\d{1,2}月\d{1,2}日)/,
-    /开票日期[:：\s]*(\d{4}-\d{1,2}-\d{1,2})/,
-    /日期[:：\s]*(\d{4}-\d{1,2}-\d{1,2})/,
-    /(\d{4}年\d{1,2}月\d{1,2}日)/,
+    /开票日期[:：]?(\d{4}年\d{1,2}月\d{1,2}日)/,
+    /日期[:：]?(\d{4}年\d{1,2}月\d{1,2}日)/,
+    /开票日期[:：]?(\d{4}-\d{1,2}-\d{1,2})/,
+    /日期[:：]?(\d{4}-\d{1,2}-\d{1,2})/,
   ]
 
-  for (const line of lines) {
-    for (const pattern of patterns) {
-      const match = line.match(pattern)
-      if (match) return formatDate(match[1])
-    }
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match) return formatDate(match[1])
   }
 
   return ''
 }
 
 // 提取金额
-function extractAmount(lines: string[], keyword: string): number {
-  const patterns = [
-    new RegExp(`${keyword}[:：\\s]*[¥￥]?\\s*([\\d,]+\\.?\\d*)`, 'i'),
-    new RegExp(`${keyword}[:：\\s]*\\(?[¥￥]?\\s*([\\d,]+\\.?\\d*)`, 'i'),
-  ]
+function extractAmount(text: string, keyword: string): number {
+  // 特殊处理：合计XXX¥YYY¥ 格式（第1个=合计金额，第2个=税额）
+  if (keyword === '合计' || keyword === '税额') {
+    const specialPattern = /合计[^¥]*?(\d+\.\d{2})¥[^¥]*?(\d+\.\d{2})¥/
+    const match = text.match(specialPattern)
 
-  for (const line of lines) {
-    for (const pattern of patterns) {
-      const match = line.match(pattern)
-      if (match) {
-        const amount = parseAmount(match[1])
-        if (amount > 0) return amount
+    if (match) {
+      const amount1 = parseAmount(match[1])
+      const amount2 = parseAmount(match[2])
+
+      if (keyword === '合计') {
+        console.log(`[合计金额] 特殊格式: ${amount1}`)
+        return amount1
+      } else if (keyword === '税额') {
+        console.log(`[税额] 特殊格式: ${amount2}`)
+        return amount2
       }
     }
   }
 
+  // 通用模式
+  const patterns = [
+    // 格式1: 关键词 + 数字 + ¥ (如: 合计945.29¥)
+    new RegExp(`${keyword}[^\\d]*?([\\d,]+\\.\\d{2})[¥￥]`),
+    // 格式2: 关键词 + ¥ + 数字 (如: 价税合计¥973.65)
+    new RegExp(`${keyword}[:：]?[¥￥]?([\\d,]+\\.\\d{2})`),
+    // 格式3: 关键词 + 数字 (如: 税额28.36)
+    new RegExp(`${keyword}[:：]?([\\d,]+\\.\\d{2})`),
+  ]
+
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match) {
+      const amount = parseAmount(match[1])
+      if (amount > 0) {
+        console.log(`[${keyword}] 通用格式: ${amount}`)
+        return amount
+      }
+    }
+  }
+
+  console.log(`[${keyword}] ❌ 未匹配`)
   return 0
 }
 
-// 提取购买方/销售方信息
-function extractBuyerSellerInfo(
-  lines: string[],
-  party: string,
-  field: string
-): string {
-  const fullText = lines.join('\n')
+// 提取购买方/销售方信息（全局匹配策略）
+function extractBuyerSellerInfo(text: string, party: string, field: string): string {
+  // 策略：提取所有匹配，按出现顺序分配
+  // 通常：第1个 = 购买方，第2个 = 销售方
 
-  // 查找包含party的索引
-  const partyIndex = lines.findIndex((line) => line.includes(party))
-  if (partyIndex === -1) return ''
+  if (field === '名称') {
+    // 提取所有"名称："后的内容
+    const pattern = /名称[:：]([^名统地开备销购项]+?)(?=名称|统一|地址|开户|备注|销售方|购买方|项目|$)/g
+    const matches = [...text.matchAll(pattern)]
 
-  // 从party开始向后查找field信息
-  const searchLines = lines.slice(partyIndex, partyIndex + 10)
+    console.log(`[名称提取] 找到 ${matches.length} 个匹配`)
 
-  for (const line of searchLines) {
-    if (line.includes(field)) {
-      const parts = line.split(/[:：]/)
-      if (parts.length > 1) {
-        return parts[1].trim()
+    if (matches.length === 0) return ''
+
+    // 根据party参数选择
+    const index = party === '购买方' ? 0 : 1
+
+    if (matches[index]) {
+      let result = matches[index][1].trim()
+      result = result.replace(/[:：、，,]+$/, '')
+
+      // 验证：名称不能以数字开头或全是数字
+      if (result.length > 0 && result.length < 100 && !/^\d/.test(result) && !/^\d+$/.test(result)) {
+        console.log(`[${party}名称] 第${index + 1}个匹配: ${result}`)
+        return result
+      }
+    }
+  } else if (field.includes('识别号')) {
+    // 提取所有税号（15-20位字母数字）
+    const patterns = [
+      /统一社会信用代码\/纳税人识别号[:：]([0-9A-Z]{15,20})/gi,
+      /纳税人识别号[:：]([0-9A-Z]{15,20})/gi,
+      /识别号[:：]([0-9A-Z]{15,20})/gi,
+      /([0-9A-Z]{15,20})/g,  // fallback: 直接匹配15-20位
+    ]
+
+    for (const pattern of patterns) {
+      const matches = [...text.matchAll(pattern)]
+
+      if (matches.length >= 2) {
+        console.log(`[税号提取] 找到 ${matches.length} 个匹配`)
+
+        // 根据party参数选择
+        const index = party === '购买方' ? 0 : 1
+
+        if (matches[index]) {
+          const result = matches[index][1].trim()
+
+          // 验证：15-20位
+          if (result.length >= 15 && result.length <= 20) {
+            console.log(`[${party}税号] 第${index + 1}个匹配: ${result}`)
+            return result
+          }
+        }
       }
     }
   }
-
-  // 尝试使用正则匹配
-  const pattern = new RegExp(`${party}[^${field}]*${field}[:：\\s]*([^\\n]+)`)
-  const match = fullText.match(pattern)
-  if (match) return match[1].trim()
 
   return ''
 }
 
 // 提取商品明细
-function extractItems(lines: string[]): InvoiceItem[] {
+function extractItems(text: string): InvoiceItem[] {
   const items: InvoiceItem[] = []
 
   // 查找商品明细区域
-  const itemsStartIndex = lines.findIndex(
-    (line) => line.includes('货物') || line.includes('服务名称') || line.includes('项目名称')
-  )
+  const itemMarkers = ['项目名称', '货物', '服务名称']
+  let itemsStartIndex = -1
+
+  for (const marker of itemMarkers) {
+    itemsStartIndex = text.indexOf(marker)
+    if (itemsStartIndex !== -1) break
+  }
 
   if (itemsStartIndex === -1) return items
 
-  // 从商品明细开始区域提取数据
-  const itemLines = lines.slice(itemsStartIndex + 1, itemsStartIndex + 20)
+  // 提取明细区域（到"合计"为止）
+  const totalIndex = text.indexOf('合计', itemsStartIndex)
+  const itemsArea = totalIndex !== -1
+    ? text.substring(itemsStartIndex, totalIndex)
+    : text.substring(itemsStartIndex, itemsStartIndex + 500)
 
-  for (const line of itemLines) {
-    // 简单的行解析（实际情况可能需要更复杂的逻辑）
-    const amountMatch = line.match(/([\\d,]+\\.\\d{2})/)
-    if (amountMatch && line.length > 10) {
+  // 简单提取：查找所有金额模式
+  const amountPattern = /([\\d,]+\\.\\d{2})/g
+  let match
+  while ((match = amountPattern.exec(itemsArea)) !== null && items.length < 5) {
+    const amount = parseAmount(match[1])
+    if (amount > 0) {
       items.push({
-        name: line.substring(0, 30).trim(),
+        name: '商品明细',
         specification: '',
         unit: '',
         quantity: 0,
         unitPrice: 0,
-        amount: parseAmount(amountMatch[1]),
+        amount: amount,
         taxRate: '',
         taxAmount: 0,
       })
     }
-
-    // 如果已经找到足够的项目，停止
-    if (items.length >= 5) break
   }
 
   return items
 }
 
 // 提取校验码
-function extractCheckCode(lines: string[]): string {
-  const patterns = [
-    /校验码[:：\s]*([0-9A-Za-z]{20,})/,
-    /[Cc]heck[Cc]ode[:：\s]*([0-9A-Za-z]{20,})/,
-  ]
-
-  for (const line of lines) {
-    for (const pattern of patterns) {
-      const match = line.match(pattern)
-      if (match) return match[1]
-    }
-  }
-
-  return ''
+function extractCheckCode(text: string): string {
+  const pattern = /校验码[:：]?([0-9A-Za-z]{20,})/
+  const match = text.match(pattern)
+  return match ? match[1] : ''
 }
 
 // 提取机器编号
-function extractMachineNumber(lines: string[]): string {
+function extractMachineNumber(text: string): string {
   const patterns = [
-    /机器编号[:：\s]*(\d+)/,
-    /机号[:：\s]*(\d+)/,
-    /[Mm]achine[Nn]o\.?[:：\s]*(\d+)/,
+    /机器编号[:：]?(\d+)/,
+    /机号[:：]?(\d+)/,
   ]
 
-  for (const line of lines) {
-    for (const pattern of patterns) {
-      const match = line.match(pattern)
-      if (match) return match[1]
-    }
+  for (const pattern of patterns) {
+    const match = text.match(pattern)
+    if (match) return match[1]
   }
 
   return ''
 }
 
 // 提取备注
-function extractRemarks(lines: string[]): string {
-  const remarkIndex = lines.findIndex((line) => line.includes('备注'))
-
-  if (remarkIndex !== -1 && remarkIndex < lines.length - 1) {
-    return lines[remarkIndex + 1].trim()
-  }
-
-  return ''
+function extractRemarks(text: string): string {
+  const remarkPattern = /备注[:：]?([^\n备销购]{2,100})/
+  const match = text.match(remarkPattern)
+  return match ? match[1].trim() : ''
 }
