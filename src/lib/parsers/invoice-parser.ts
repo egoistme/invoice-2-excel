@@ -1,8 +1,115 @@
 import { InvoiceInfo, InvoiceItem } from '@/types/invoice'
 import { formatDate, parseAmount } from '@/lib/utils'
+import { preprocessOCRText, cleanAmountContext } from './ocr-normalizer'
+import {
+  extractInvoiceCodeFuzzy,
+  extractInvoiceNumberFuzzy,
+  extractDateFuzzy,
+  extractAmountFuzzy,
+  extractBuyerSellerInfoFuzzy,
+  extractItemsFuzzy,
+  extractCheckCodeFuzzy,
+  extractMachineNumberFuzzy,
+  extractRemarksFuzzy,
+} from './fuzzy-matcher'
+import { calculateOverallConfidence, needsManualReview, validateInvoiceInfo } from './validation'
 
-// 从OCR文本中解析发票信息
-export function parseInvoiceInfo(text: string, confidence: number): InvoiceInfo {
+// 从OCR文本中解析发票信息（双路由：PDF文本 vs OCR）
+export function parseInvoiceInfo(
+  text: string,
+  confidence: number,
+  sourceType: 'pdf-text' | 'ocr' = 'pdf-text'
+): InvoiceInfo {
+  console.log(`=== 解析模式: ${sourceType === 'ocr' ? 'OCR模糊匹配' : 'PDF精确匹配'} ===`)
+
+  if (sourceType === 'ocr') {
+    // OCR专用处理：预处理→模糊匹配→验证
+    return parseInvoiceInfoOCR(text, confidence)
+  } else {
+    // PDF文本处理：现有精确匹配逻辑
+    return parseInvoiceInfoPDF(text, confidence)
+  }
+}
+
+// OCR专用解析（模糊匹配）
+function parseInvoiceInfoOCR(text: string, ocrConfidence: number): InvoiceInfo {
+  console.log('=== OCR模糊匹配解析开始 ===')
+
+  // 预处理：归一化+去空格
+  const preprocessed = preprocessOCRText(text)
+
+  // 对金额相关文本进行额外清理（移除括号、版权符号等干扰）
+  const cleanedForAmount = cleanAmountContext(preprocessed.normalized)
+
+  // 使用去空格版本进行模糊匹配
+  const invoice: InvoiceInfo = {
+    // 基础信息
+    invoiceCode: extractInvoiceCodeFuzzy(preprocessed.noSpace),
+    invoiceNumber: extractInvoiceNumberFuzzy(preprocessed.noSpace),
+    date: extractDateFuzzy(preprocessed.normalized),
+    amount: extractAmountFuzzy(cleanedForAmount, '合计'),
+    tax: extractAmountFuzzy(cleanedForAmount, '税额'),
+    totalAmount: extractAmountFuzzy(cleanedForAmount, '价税合计'),
+
+    // 购买方信息
+    buyerName: extractBuyerSellerInfoFuzzy(preprocessed.noSpace, '购买方', '名称'),
+    buyerTaxId: extractBuyerSellerInfoFuzzy(preprocessed.normalized, '购买方', '纳税人识别号'),
+    buyerAddress: extractBuyerSellerInfoFuzzy(preprocessed.normalized, '购买方', '地址'),
+    buyerBank: extractBuyerSellerInfoFuzzy(preprocessed.normalized, '购买方', '开户行'),
+
+    // 销售方信息
+    sellerName: extractBuyerSellerInfoFuzzy(preprocessed.noSpace, '销售方', '名称'),
+    sellerTaxId: extractBuyerSellerInfoFuzzy(preprocessed.normalized, '销售方', '纳税人识别号'),
+    sellerAddress: extractBuyerSellerInfoFuzzy(preprocessed.normalized, '销售方', '地址'),
+    sellerBank: extractBuyerSellerInfoFuzzy(preprocessed.normalized, '销售方', '开户行'),
+
+    // 商品明细
+    items: extractItemsFuzzy(preprocessed.normalized),
+
+    // 其他信息
+    checkCode: extractCheckCodeFuzzy(preprocessed.noSpace),
+    machineNumber: extractMachineNumberFuzzy(preprocessed.noSpace),
+    remarks: extractRemarksFuzzy(preprocessed.normalized),
+    confidence: ocrConfidence,
+  }
+
+  // 计算综合置信度
+  const overallConfidence = calculateOverallConfidence(invoice)
+  invoice.confidence = Math.round(overallConfidence * 100)
+
+  // 验证
+  const validation = validateInvoiceInfo(invoice)
+  if (!validation.isValid) {
+    console.log('❌ 验证失败:')
+    validation.errors.forEach((e) => console.log(`   - ${e}`))
+  }
+  if (validation.warnings.length > 0) {
+    console.log('⚠️  警告:')
+    validation.warnings.forEach((w) => console.log(`   - ${w}`))
+  }
+
+  // 检查是否需要人工审核
+  const review = needsManualReview(invoice)
+
+  console.log('=== OCR字段提取详情 ===')
+  console.log('发票代码:', invoice.invoiceCode || '❌ 未提取')
+  console.log('发票号码:', invoice.invoiceNumber || '❌ 未提取')
+  console.log('开票日期:', invoice.date || '❌ 未提取')
+  console.log('合计金额:', invoice.amount || '❌ 未提取')
+  console.log('税额:', invoice.tax || '❌ 未提取')
+  console.log('价税合计:', invoice.totalAmount || '❌ 未提取')
+  console.log('购买方名称:', invoice.buyerName || '❌ 未提取')
+  console.log('购买方税号:', invoice.buyerTaxId || '❌ 未提取')
+  console.log('销售方名称:', invoice.sellerName || '❌ 未提取')
+  console.log('销售方税号:', invoice.sellerTaxId || '❌ 未提取')
+  console.log('综合置信度:', invoice.confidence + '%')
+  console.log('===================')
+
+  return invoice
+}
+
+// PDF文本专用解析（精确匹配）
+function parseInvoiceInfoPDF(text: string, confidence: number): InvoiceInfo {
   // 创建两个版本的文本：
   // 1. 去掉所有空格的版本（用于关键词匹配）
   const noSpaceText = text.replace(/\s+/g, '')

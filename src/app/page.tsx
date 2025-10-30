@@ -58,19 +58,7 @@ export default function Home() {
             // PDF有文本层 → 直接使用正则提取（快速+准确）
             console.log(`✅ PDF文本提取成功，跳过OCR识别: ${fileResult.fileName}`)
             updateFileStatus(fileResult.id, { processingMethod: 'pdf-text' })
-            invoice = parseInvoiceInfo(pdfText, 100) // 文本提取置信度100%
-
-            // 打印解析结果
-            console.log('=== 发票解析结果 ===')
-            console.log('发票号码:', invoice.invoiceNumber)
-            console.log('开票日期:', invoice.date)
-            console.log('购买方:', invoice.buyerName)
-            console.log('销售方:', invoice.sellerName)
-            console.log('金额:', invoice.amount)
-            console.log('税额:', invoice.tax)
-            console.log('价税合计:', invoice.totalAmount)
-            console.log('置信度:', invoice.confidence + '%')
-            console.log('===================')
+            invoice = parseInvoiceInfo(pdfText, 100, 'pdf-text') // PDF文本精确匹配
           }
         }
 
@@ -93,9 +81,17 @@ export default function Home() {
           updateFileStatus(fileResult.id, { status: 'processing', progress: 60 })
           const ocrResult = await recognizeImage(images[0])
 
-          // 解析发票信息
+          // 打印OCR识别原始结果
+          console.log('=== OCR识别结果 ===')
+          console.log(`文件名: ${fileResult.fileName}`)
+          console.log(`置信度: ${ocrResult.confidence}%`)
+          console.log('=== OCR识别的文本内容 ===')
+          console.log(ocrResult.text)
+          console.log('=== OCR文本内容结束 ===')
+
+          // 解析发票信息（使用OCR模糊匹配）
           updateFileStatus(fileResult.id, { status: 'processing', progress: 80 })
-          invoice = parseInvoiceInfo(ocrResult.text, ocrResult.confidence)
+          invoice = parseInvoiceInfo(ocrResult.text, ocrResult.confidence, 'ocr')
         }
 
         // 更新文件状态为成功
